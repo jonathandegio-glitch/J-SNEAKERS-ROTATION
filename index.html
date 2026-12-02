@@ -697,6 +697,9 @@ transition: width 0.3s ease;
 <button id="menuBtn" class="menu-btn">☰ Menu</button>
 </div>
 </header>
+<div class="field-group" style="margin-bottom:20px;">
+<input type="search" id="shoeSearch" aria-label="Cerca modello" placeholder="🔍 Cerca modello..." autocomplete="off" style="font-size:16px; background:var(--card-color);">
+</div>
 
 
 <!-- ELENCO MONITORAGGIO ROTAZIONI IN HOME (SOLO RESOCONTI) -->
@@ -789,7 +792,7 @@ let shoes = [];
 let logs = [];
 let trash = [];
 let rotations = [];
-const currentYear = new Date().getFullYear();
+let currentYear = new Date().getFullYear();
 
 
 function checkAuth() {
@@ -866,6 +869,14 @@ loadFromFirebase();
 
 
 function initEventListeners() {
+const search = document.getElementById('shoeSearch');
+search.addEventListener('input', renderLists);
+// Aggiorna anche se la pagina resta aperta durante il cambio di anno.
+let lastCalendarDay = new Date().toDateString();
+setInterval(() => {
+const day = new Date().toDateString();
+if (day !== lastCalendarDay) { lastCalendarDay = day; renderAll(); }
+}, 1000);
 const menuBtn = document.getElementById('menuBtn');
 if (menuBtn) menuBtn.addEventListener('click', toggleDrawer);
 const closeDrawerBtn = document.getElementById('closeDrawerBtn');
@@ -977,12 +988,13 @@ return null;
 }
 
 function getYearUsages(shoeCode) {
-const startOfYear = new Date(currentYear, 0, 1, 0, 0, 0, 0);
-const endOfYear = new Date(currentYear, 11, 31, 23, 59, 59, 999);
+const year = new Date().getFullYear();
+const startOfYear = new Date(year, 0, 1);
+const endOfYear = new Date(year + 1, 0, 1);
 return logs.filter(l => {
 if (l.shoeCode !== shoeCode) return false;
 const d = parseLogDate(l);
-return d && d >= startOfYear && d <= endOfYear;
+return d && d >= startOfYear && d < endOfYear;
 }).length;
 }
 
@@ -994,7 +1006,7 @@ const snapshot = await get(ref(db, '/'));
 if (snapshot.exists()) {
 const data = snapshot.val();
 if (data.shoes) shoes = data.shoes;
-if (data.logs) logs = data.logs;
+logs = Array.isArray(data.logs) ? data.logs.filter(Boolean) : Object.values(data.logs || {}).filter(Boolean);
 if (data.trash) trash = data.trash;
 if (data.rotations) rotations = data.rotations;
 saveLocalData();
@@ -1146,7 +1158,7 @@ shoe.usages += 1;
 shoe.lastUsed = new Date().toLocaleDateString('it-IT');
 const nowStr = new Date().toLocaleDateString('it-IT') + " " + new Date().toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'});
 logs.unshift({ date: nowStr, shoeCode: shoe.code, shoeName: shoe.name, macro: shoe.macro, timestamp: Date.now() });
-if (logs.length > 50) logs.pop();
+// Conserva tutti i movimenti; solo la visualizzazione resta limitata.
 saveLocalData();
 renderAll();
 syncToServer();
@@ -1156,9 +1168,14 @@ syncToServer();
 window.decreaseUsage = function(code) {
 const shoe = shoes.find(s => s.code === code);
 if (!shoe || shoe.usages <= 0) return;
+const year = new Date().getFullYear();
+const logIdx = logs.findIndex(l => {
+const d = parseLogDate(l);
+return l.shoeCode === shoe.code && d && d.getFullYear() === year;
+});
+if (logIdx === -1) return;
 shoe.usages -= 1;
-const logIdx = logs.findIndex(l => l.shoeCode === shoe.code);
-if (logIdx !== -1) logs.splice(logIdx, 1);
+logs.splice(logIdx, 1);
 saveLocalData();
 renderAll();
 syncToServer();
@@ -1239,6 +1256,8 @@ renderRotations();
 
 
 function updateStats() {
+currentYear = new Date().getFullYear();
+document.getElementById('stat-year-label').innerText = currentYear;
 document.getElementById('stat-comune').innerText = shoes.filter(s => s.macro === 'uso comune').length;
 document.getElementById('stat-collezione').innerText = shoes.filter(s => s.macro === 'collezione').length;
 let yearTotal = 0;
@@ -1265,7 +1284,7 @@ return `<div class="shoe-item">
 <div class="shoe-info">
 <div class="shoe-name-text">${shoe.name}</div>
 <div class="shoe-meta">
-<span>Anno: <b>${yearUsages}</b></span>
+<span>Totale storico: <b>${shoe.usages}</b></span>
 <span onclick="editGoal('${shoe.code}')" style="cursor:pointer; text-decoration:underline;">Obiettivo: <b>${shoe.goal}</b></span>
 <span class="${pctClass}">${pct}%</span>
 <span class="last-used-text">Ultimo uso: <b>${lastUsedStr}</b></span>
@@ -1273,7 +1292,7 @@ return `<div class="shoe-item">
 </div>
 <div class="usage-badge-container">
 <button class="counter-btn minus" onclick="decreaseUsage('${shoe.code}')">-</button>
-<span class="usage-counter">${shoe.usages}</span>
+<span class="usage-counter" title="Utilizzi ${currentYear}">${yearUsages}<small style="display:block;font-size:9px;color:var(--text-muted);">${currentYear}</small></span>
 <button class="counter-btn" onclick="recordUsage('${shoe.code}')">+</button>
 <span class="delete-icon" onclick="deleteShoe('${shoe.code}')">🗑️</span>
 </div>
@@ -1291,7 +1310,9 @@ listCollezione.innerHTML = '';
 logList.innerHTML = '';
 let collYeezy = '', collJordanike = '', collAltro = '';
 let subComuneMap = {};
-shoes.forEach(s => {
+const normalizeSearch = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const terms = normalizeSearch(document.getElementById('shoeSearch').value).trim().split(/\s+/).filter(Boolean);
+shoes.filter(s => terms.every(term => normalizeSearch(s.name).includes(term))).forEach(s => {
 const card = buildShoeCard(s);
 if (s.macro === 'collezione') {
 if (s.sub === 'yeezy') collYeezy += card;
@@ -1318,6 +1339,26 @@ listComune.innerHTML = comuneHtml || '<div style="font-size:11px; color:var(--te
 listCollezione.innerHTML = `<details class="subcat-accordion" open><summary>// ADIDAS & YEEZY</summary><div class="subcat-content">${collYeezy || '<div style="font-size:11px; color:var(--text-muted);">Nessuna.</div>'}</div></details>
 <details class="subcat-accordion" open><summary>// JORDAN & NIKE</summary><div class="subcat-content">${collJordanike || '<div style="font-size:11px; color:var(--text-muted);">Nessuna.</div>'}</div></details>
 <details class="subcat-accordion" open><summary>// ALTRO COLLEZIONE</summary><div class="subcat-content">${collAltro || '<div style="font-size:11px; color:var(--text-muted);">Nessuna.</div>'}</div></details>`;
+// Durante la ricerca mostra solo categorie e sottocategorie con risultati.
+for (const list of [listComune, listCollezione]) {
+const panel = list.closest('details.panel-accordion');
+panel.hidden = terms.length > 0 && !list.querySelector('.shoe-item');
+if (terms.length > 0) {
+panel.open = true;
+list.querySelectorAll('details.subcat-accordion').forEach(section => {
+section.hidden = !section.querySelector('.shoe-item');
+});
+}
+}
+let empty = document.getElementById('shoeSearchEmpty');
+if (!empty) {
+empty = document.createElement('div');
+empty.id = 'shoeSearchEmpty';
+empty.style.cssText = 'font-size:12px;color:var(--text-muted);text-align:center;';
+empty.textContent = 'Nessun modello corrispondente.';
+listComune.closest('details.panel-accordion').before(empty);
+}
+empty.hidden = !terms.length || !!(listComune.querySelector('.shoe-item') || listCollezione.querySelector('.shoe-item'));
 if (logs.length === 0) {
 logList.innerHTML = '<div style="font-size:12px; color:var(--text-muted);">Nessun movimento recente.</div>';
 } else {
@@ -1354,9 +1395,33 @@ trashModalList.innerHTML += `<div class="trash-item">
 });
 }
 
+// Stima prudenziale: distribuzione uniforme degli utilizzi residui nei giorni
+// disponibili, rispettando il budget di ogni settimana di calendario.
+function forecastRotation(start, today, remaining, weekly, usedThisWeek) {
+    if (remaining <= 0) return { date: null, weeks: 0 };
+    const cursor = new Date(start);
+    const monday = new Date(today);
+    monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+    const nextMonday = new Date(monday);
+    nextMonday.setDate(nextMonday.getDate() + 7);
+    let left = remaining;
+    while (true) {
+        const days = 7 - (cursor.getDay() + 6) % 7;
+        const capacity = cursor < nextMonday ? Math.max(0, weekly - usedThisWeek) : weekly;
+        if (capacity > 0 && left <= capacity) {
+            cursor.setDate(cursor.getDate() + Math.max(0, Math.ceil(left * days / capacity) - 1));
+            const calendarDays = Math.round((Date.UTC(cursor.getFullYear(), cursor.getMonth(), cursor.getDate()) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+            return { date: cursor, weeks: Math.ceil((calendarDays + 1) / 7) };
+        }
+        left -= capacity;
+        cursor.setDate(cursor.getDate() + days);
+    }
+}
+
 function renderRotations() {
 const container = document.getElementById('rotationListContainer');
 if (!container) return;
+const openTracks = new Set(Array.from(container.querySelectorAll('details[open][data-rotation]'), el => el.dataset.rotation));
 container.innerHTML = '';
 
 if (rotations.length === 0) {
@@ -1376,41 +1441,27 @@ const shoe = shoes.find(s => s.code === rot.shoeCode);
 if (!shoe) return;
 
 const remainingUses = Math.max(0, shoe.goal - shoe.usages);
-const plannedWeeklyUses = rot.weeklyUses || 1;
-
-// Calcolo data inizio in base alla data inserita/modificata dall'utente
-let startDateObj = new Date(rot.startDate);
-if (isNaN(startDateObj.getTime())) {
-startDateObj = new Date();
-} else {
-// Normalizziamo l'ora per evitare sfasamenti del fuso orario
-startDateObj = new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate(), 0, 0, 0, 0);
-}
-
-// Calcolo orizzonte temporale in settimane
-const totalWeeks = remainingUses > 0 ? Math.ceil(remainingUses / Math.max(1, plannedWeeklyUses)) : 0;
-
-// Calcolo Data Finale Prevista partendo dalla Data di Partenza impostata
-let endDateStr = "Raggiunto!";
-if (remainingUses > 0) {
-const endDateObj = new Date(startDateObj.getTime());
-endDateObj.setDate(endDateObj.getDate() + (totalWeeks * 7));
-endDateStr = endDateObj.toLocaleDateString('it-IT');
-}
-
-// Calcolo utilizzi per la settimana di calendario corrente (Lunedì - Domenica)
+const plannedWeeklyUses = Math.max(1, Number(rot.weeklyUses) || 1);
+const startParts = String(rot.startDate || '').split('-').map(Number);
+const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+const startDateObj = startParts.length === 3 && startParts.every(Number.isFinite)
+    ? new Date(startParts[0], startParts[1] - 1, startParts[2]) : today;
+const effectiveStart = startDateObj > today ? startDateObj : today;
 const usesThisCalendarWeek = logs.filter(l => {
-if (l.shoeCode !== shoe.code) return false;
-const logDate = parseLogDate(l);
-return logDate && logDate >= mondayDate && logDate <= sundayDate;
+    if (l.shoeCode !== shoe.code) return false;
+    const d = parseLogDate(l);
+    return d && d >= mondayDate && d <= sundayDate && d <= now;
 }).length;
+const forecast = forecastRotation(effectiveStart, today, remainingUses, plannedWeeklyUses, usesThisCalendarWeek);
+const totalWeeks = forecast.weeks;
+const endDateStr = forecast.date ? forecast.date.toLocaleDateString('it-IT') : "Raggiunto!";
 
 const weeklyPct = Math.min(100, Math.round((usesThisCalendarWeek / plannedWeeklyUses) * 100));
 const targetMonthlyUses = plannedWeeklyUses * 4;
 const startDateVal = rot.startDate || new Date().toISOString().split('T')[0];
 
 container.innerHTML += `
-<details class="subcat-accordion">
+<details class="subcat-accordion" data-rotation="${rot.shoeCode}" ${openTracks.has(rot.shoeCode) ? 'open' : ''}>
 <summary>
 <span style="font-size: 13px; font-weight: 800; color: var(--accent-blue);">${shoe.name} (${shoe.macro.toUpperCase()})</span>
 </summary>
@@ -1441,11 +1492,11 @@ container.innerHTML += `
 <span class="rot-stat-val" style="color:var(--accent-blue);">${shoe.usages} / ${shoe.goal}</span>
 </div>
 <div class="rot-stat-item">
-<span class="rot-stat-label">Orizzonte Tempo</span>
+<span class="rot-stat-label">Orizzonte da oggi</span>
 <span class="rot-stat-val">${totalWeeks} Settimane</span>
 </div>
 <div class="rot-stat-item" style="grid-column: span 2;">
-<span class="rot-stat-label">Data Finale Prevista</span>
+<span class="rot-stat-label" title="Stima basata sugli utilizzi mancanti e sul ritmo settimanale impostato">Data Finale Prevista</span>
 <span class="rot-stat-val" style="color:var(--accent-volt);">${endDateStr}</span>
 </div>
 </div>
