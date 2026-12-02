@@ -382,6 +382,9 @@ font-size: 16px;
 }
 .counter-btn:active { background: var(--accent-blue); }
 .counter-btn.minus:active { background: var(--accent-color); }
+.usage-stack { display:flex; flex-direction:column; align-items:center; gap:5px; flex-shrink:0; }
+.historical-total { font-size:12px; font-weight:700; color:var(--text-main); padding-right:21px; }
+.historical-total b { font-size:16px; font-weight:800; }
 .usage-counter {
 font-family: monospace;
 font-size: 13px;
@@ -875,7 +878,11 @@ search.addEventListener('input', renderLists);
 let lastCalendarDay = new Date().toDateString();
 setInterval(() => {
 const day = new Date().toDateString();
-if (day !== lastCalendarDay) { lastCalendarDay = day; renderAll(); }
+if (day !== lastCalendarDay) {
+lastCalendarDay = day;
+if (retainCalendarLogs()) { saveLocalData(); syncToServer(); }
+renderAll();
+}
 }, 1000);
 const menuBtn = document.getElementById('menuBtn');
 if (menuBtn) menuBtn.addEventListener('click', toggleDrawer);
@@ -955,6 +962,7 @@ if (badge) badge.innerText = msg;
 
 
 function saveLocalData() {
+retainCalendarLogs();
 localStorage.setItem('j_sneaker_shoes_v10', JSON.stringify(shoes));
 localStorage.setItem('j_sneaker_logs_v10', JSON.stringify(logs));
 localStorage.setItem('j_sneaker_trash_v10', JSON.stringify(trash));
@@ -971,6 +979,7 @@ if (localShoes) shoes = JSON.parse(localShoes);
 if (localLogs) logs = JSON.parse(localLogs);
 if (localTrash) trash = JSON.parse(localTrash);
 if (localRotations) rotations = JSON.parse(localRotations);
+retainCalendarLogs();
 }
 
 
@@ -985,6 +994,18 @@ return new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(par
 }
 }
 return null;
+}
+
+// Mantiene i movimenti dell’anno corrente; non modifica mai i totali storici.
+function retainCalendarLogs() {
+const year = new Date().getFullYear();
+const before = logs.length;
+logs = logs.filter(l => {
+const d = parseLogDate(l);
+// Conserva record non interpretabili e futuri per evitare perdite accidentali.
+return !d || isNaN(d.getTime()) || d.getFullYear() >= year;
+});
+return logs.length !== before;
 }
 
 function getYearUsages(shoeCode) {
@@ -1009,9 +1030,11 @@ if (data.shoes) shoes = data.shoes;
 logs = Array.isArray(data.logs) ? data.logs.filter(Boolean) : Object.values(data.logs || {}).filter(Boolean);
 if (data.trash) trash = data.trash;
 if (data.rotations) rotations = data.rotations;
+const expiredLogs = retainCalendarLogs();
 saveLocalData();
 updateRotationShoeDropdown();
 renderAll();
+if (expiredLogs) { await syncToServer(); return; }
 }
 updateStatus("ONLINE");
 } catch(e) {
@@ -1022,6 +1045,7 @@ updateStatus("ERR SYNC");
 
 
 async function syncToServer() {
+retainCalendarLogs();
 updateStatus("SYNC...");
 const payload = {
 shoes: shoes,
@@ -1183,6 +1207,7 @@ syncToServer();
 
 
 function undoLastLog() {
+retainCalendarLogs();
 if (logs.length === 0) { alert("Nessun movimento recente."); return; }
 const last = logs.shift();
 const shoe = shoes.find(s => s.code === last.shoeCode);
@@ -1284,17 +1309,19 @@ return `<div class="shoe-item">
 <div class="shoe-info">
 <div class="shoe-name-text">${shoe.name}</div>
 <div class="shoe-meta">
-<span>Totale storico: <b>${shoe.usages}</b></span>
 <span onclick="editGoal('${shoe.code}')" style="cursor:pointer; text-decoration:underline;">Obiettivo: <b>${shoe.goal}</b></span>
 <span class="${pctClass}">${pct}%</span>
 <span class="last-used-text">Ultimo uso: <b>${lastUsedStr}</b></span>
 </div>
 </div>
+<div class="usage-stack">
+<div class="historical-total">Totale: <b>${shoe.usages}</b></div>
 <div class="usage-badge-container">
 <button class="counter-btn minus" onclick="decreaseUsage('${shoe.code}')">-</button>
 <span class="usage-counter" title="Utilizzi ${currentYear}">${yearUsages}<small style="display:block;font-size:9px;color:var(--text-muted);">${currentYear}</small></span>
 <button class="counter-btn" onclick="recordUsage('${shoe.code}')">+</button>
 <span class="delete-icon" onclick="deleteShoe('${shoe.code}')">🗑️</span>
+</div>
 </div>
 </div>`;
 }
@@ -1570,7 +1597,7 @@ if (Array.isArray(data)) {
 shoes = data;
 } else if (data.shoes) {
 shoes = data.shoes;
-if (data.logs) logs = data.logs;
+if (data.logs) logs = Array.isArray(data.logs) ? data.logs.filter(Boolean) : Object.values(data.logs).filter(Boolean);
 if (data.trash) trash = data.trash;
 if (data.rotations) rotations = data.rotations;
 }
